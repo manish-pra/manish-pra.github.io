@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="An introduction to submodular reinforcement learning - why non-additive rewards matter and how we can develop algorithms with theoretical guarantees.">
+  <meta name="description" content="An introduction to submodular reinforcement learning - why non-additive rewards matter, why the problem is hard, and what guarantees SubPO and Global RL actually give you.">
   <meta name="author" content="Manish Prajapat">
 
   <!-- Open Graph -->
@@ -17,12 +17,28 @@
   <meta name="twitter:site" content="@Manish8Prajapat">
 
   <!-- Favicon -->
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎓</text></svg>">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%232f5a8f'/><text x='50' y='50' font-size='56' font-family='Georgia,serif' font-weight='700' fill='%23fff' text-anchor='middle' dominant-baseline='central'>MP</text></svg>">
 
   <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:wght@600;700&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+
+  <!-- KaTeX (math rendering) -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" integrity="sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+" crossorigin="anonymous">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" integrity="sha384-43gviWU0YVjaDtb/GhzOouOXtZMP/7XUzwPTstBeZFe/+rCMvRwr4yROQP43s0Xk" crossorigin="anonymous"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', function () {
+      renderMathInElement(document.body, {
+        delimiters: [
+          { left: '$$', right: '$$', display: true },
+          { left: '\\(', right: '\\)', display: false }
+        ],
+        throwOnError: false
+      });
+    });
+  </script>
 
   <!-- Stylesheet -->
   <link rel="stylesheet" href="../css/styles.css">
@@ -36,12 +52,7 @@
   <!-- Navigation -->
   <nav class="nav" role="navigation" aria-label="Main navigation">
     <div class="nav-container">
-      <a href="../index.html" class="nav-logo" aria-label="Home">
-            <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
-              <polyline points="9 22 9 12 15 12 15 22"></polyline>
-            </svg>
-          </a>
+      <a href="../index.html" class="nav-logo" aria-label="Home">Manish Prajapat</a>
 
       <ul class="nav-links">
         <li><a href="../index.html#about" class="nav-link">About</a></li>
@@ -87,121 +98,282 @@
       <div class="container">
         <!-- Post Header -->
         <header class="blog-post-header fade-in">
-          <p class="blog-post-date">Coming Soon</p>
+          <p class="blog-post-date">Dec 2026</p>
           <h1 class="blog-post-title">Understanding Submodular Reinforcement Learning</h1>
-          <p class="blog-post-meta">10 min read</p>
+          <p class="blog-post-meta">12 min read</p>
         </header>
 
         <!-- Post Content -->
         <div class="blog-post-content fade-in">
 
           <p>
-            Standard reinforcement learning assumes that rewards are additive over time. But many real-world problems exhibit <em>diminishing returns</em>: the value of collecting new information decreases as you accumulate more, diverse sensor placements provide more coverage than clustered ones, and exploring new states becomes less valuable when you've already seen similar ones.
+            Standard reinforcement learning assumes that rewards are additive over time: the value of a trajectory is the sum of the rewards of the states it visits. That assumption is what makes RL tractable &mdash; it is exactly what licenses Bellman's optimality principle, dynamic programming, and temporal-difference learning.
           </p>
 
           <p>
-            This is where <strong>submodular reinforcement learning</strong> comes in. In this post, I'll explain what submodularity means, why it matters for sequential decision-making, and the key challenges in developing algorithms with provable guarantees.
+            But many real problems exhibit <em>diminishing returns</em>. The value of a new measurement decreases once you have taken similar ones; diverse sensor placements cover more than clustered ones; visiting a room you have already mapped teaches you nothing. An additive objective cannot express any of this, because it scores each state in isolation and ignores how states interact.
           </p>
 
-          <h2>What is Submodularity?</h2>
+          <p>
+            This post walks through two pieces of work that take non-additive rewards seriously: <strong>Submodular RL</strong> (<em>SubRL</em>), which models diminishing returns with submodular set functions, and <strong>Global RL</strong> (<em>GRL</em>), which generalises further to rewards defined globally over whole trajectories. Along the way I want to be honest about something the short version of this story usually glosses over: the general problem is provably hard, and the useful guarantees are the <em>conditional</em> ones.
+          </p>
+
+          <h2>What is submodularity?</h2>
 
           <p>
-            A set function f is <em>submodular</em> if it exhibits the diminishing returns property. Formally, for any sets A, B with A contained in B, and any element x not in B:
+            Let \(V\) be a ground set (think: the states of your environment). A set function \(F : 2^V \to \mathbb{R}\) is <em>submodular</em> if for all \(A \subseteq B \subseteq V\) and every \(v \notin B\):
+          </p>
+
+          <p class="math-display">
+            $$F(A \cup \{v\}) - F(A) \;\ge\; F(B \cup \{v\}) - F(B)$$
+          </p>
+
+          <p>
+            In words: adding an element to a smaller set helps at least as much as adding it to a larger one. We write the <em>marginal gain</em> as \(\Delta(v \mid A) := F(A \cup \{v\}) - F(A)\). If \(\Delta(v \mid A)\) does not depend on \(A\) at all, \(F\) is <em>modular</em> &mdash; and modular is precisely the additive reward of classic RL. So submodularity is a strict generalisation, with additivity sitting at the boundary.
+          </p>
+
+          <p>
+            \(F\) is <em>monotone</em> if \(F(A) \le F(B)\) whenever \(A \subseteq B\), i.e. more is never worse. Monotone submodular objectives show up all over the place:
+          </p>
+
+          <ul>
+            <li><strong>Coverage and sensor placement:</strong> maximising the area or information covered by a set of measurements</li>
+            <li><strong>Bayesian experiment design:</strong> D-optimal designs, mutual information, entropy reduction</li>
+            <li><strong>Informative path planning:</strong> routing a robot to maximise data collected along its route</li>
+            <li><strong>Exploration:</strong> the number of distinct states or cells visited</li>
+          </ul>
+
+          <h2>SubRL: submodularity meets dynamics</h2>
+
+          <p>
+            Classical submodular maximisation picks a <em>set</em> subject to a cardinality or matroid constraint, with no notion of how you get from one element to the next. SubRL keeps the submodular objective but puts it inside an MDP, so the agent's choices are constrained by dynamics. We call the resulting object a <em>submodular MDP</em> (SMDP), and the objective is
+          </p>
+
+          <p class="math-display">
+            $$J(\pi) = \mathbb{E}_{\tau \sim f(\tau;\, \pi)}\big[F(\tau)\big]$$
+          </p>
+
+          <p>
+            where \(\tau\) is the trajectory of visited states and \(F\) scores the <em>whole set</em> of them. The practical difference is the constraint structure. You cannot simply pick the \(k\) most informative locations; you have to reach them, in order, under the transition dynamics, within a horizon \(H\).
+          </p>
+
+          <h3>Why standard RL fails here</h3>
+
+          <p>
+            Because \(F\) scores a set, the value of arriving in state \(s\) at step \(h\) depends on everything visited before it. The reward is <em>history-dependent</em>, which breaks the Markov assumption that value functions and TD learning are built on. The optimal policy is, in general, non-Markovian.
+          </p>
+
+          <p>
+            The tempting shortcut is to flatten the objective: score each state by its standalone value \(F(v)\) and run ordinary policy gradient on the resulting additive reward. In our experiments we call this baseline <em>ModPO</em>, and it fails in a very characteristic way &mdash; it keeps re-collecting the same high-value reward, because nothing in its objective records that the reward has already been claimed. A robot maximising a modular proxy for coverage will happily pace back and forth across the most informative patch of the map.
+          </p>
+
+          <h2>The bad news first: SubRL is inapproximable</h2>
+
+          <p>
+            Before reaching for an algorithm it is worth knowing what is achievable. It is less than you might hope:
           </p>
 
           <blockquote>
             <p>
-              f(A + x) - f(A) &ge; f(B + x) - f(B)
+              <strong>Theorem 1 (SubRL).</strong> Let \(\mathrm{OPT}\) be the optimal value and \(\gamma &gt; 0\). Even for deterministic SMDPs, the SubRL problem is hard to approximate within a factor of \(\Omega(\log^{1-\gamma} \mathrm{OPT})\) unless \(\mathrm{NP} \subseteq \mathrm{ZTIME}(n^{\mathrm{polylog}(n)})\).
             </p>
           </blockquote>
 
           <p>
-            In words: adding an element to a smaller set provides at least as much marginal value as adding it to a larger set. This captures the intuition that "the first few observations are more valuable than later ones."
+            The proof goes through the rooted <em>submodular orienteering</em> problem (Chekuri &amp; P&aacute;l, 2005), which asks for a bounded-length path in a graph maximising a submodular function of the visited nodes &mdash; a special case of SubRL on deterministic SMDPs. Under standard complexity assumptions, <em>no</em> polynomial-time algorithm can guarantee better than logarithmic factors on all instances.
           </p>
 
-          <h3>Examples in Practice</h3>
+          <p>
+            This is worth sitting with, because it is the opposite of the folklore. The famous \(1 - 1/e\) guarantee of greedy submodular maximisation (Nemhauser et al., 1978) is information-theoretically optimal <em>under a cardinality constraint</em>. Once you add dynamics constraints, that constant-factor world disappears: the result does not transfer, and there is no sequential version of greedy that recovers it in general. Note also that the hardness is not special to submodularity &mdash; since SubRL sits inside the broader class of non-Markovian rewards, Theorem 1 implies general set-function rewards are similarly inapproximable.
+          </p>
 
           <p>
-            Submodular objectives appear in numerous applications:
+            The result is worst-case, though, and worst-case instances are not the ones we care about. So the question becomes: is there an algorithm that is simple, scalable, empirically strong, and provably good <em>on an identifiable subclass</em>?
+          </p>
+
+          <h2>SubPO: greedily maximise marginal gains</h2>
+
+          <p>
+            Our answer is <strong>SubPO</strong> (Submodular Policy Optimization). The idea is a one-line change to policy gradient: replace the immediate reward with the <em>marginal gain</em> of the newly visited state with respect to the trajectory so far. Formally, for any set function \(F\) and policy parameters \(\theta\):
+          </p>
+
+          <p class="math-display">
+            $$\begin{aligned}
+              \nabla_\theta J(\pi_\theta) = \mathop{\mathbb{E}}_{\tau \sim f(\tau;\, \pi_\theta)} \Bigg[ \sum_{i=0}^{H-1} \nabla_\theta \log \pi_\theta(a_i \mid s_i) \\[-0.3em]
+              \times \bigg( \sum_{j=i}^{H-1} F(s_{j+1} \mid \tau_{0:j}) - b(\tau_{0:i}) \bigg) \Bigg]
+            \end{aligned}$$
+          </p>
+
+          <p>
+            This is an exact policy-gradient identity for <em>any</em> set function, not an approximation &mdash; it follows from the log-derivative trick plus a telescoping of marginal gains, with \(b(\tau_{0:i})\) a history-dependent baseline for variance reduction. The estimator upweights actions with high marginal gain and downweights those whose contribution is already subsumed by the trajectory. In code, the algorithm is almost indistinguishable from REINFORCE:
+          </p>
+
+          <pre><code># SubPO: REINFORCE with marginal gains instead of rewards
+for epoch in range(N):
+    for batch in range(B):
+        tau = []                  # states visited so far
+        for h in range(H):
+            a = policy.sample(s)
+            s_next = env.step(a)
+
+            # the only change from standard RL: score the
+            # NEW state against the whole history
+            gain = F(tau + [s_next]) - F(tau)   # D(s_next|tau)
+
+            buffer.add(s, a, gain)
+            tau.append(s_next)
+            s = s_next
+
+    # estimator of Theorem 2, then gradient ascent
+    theta += lr * estimate_gradient(buffer)</code></pre>
+
+          <p>
+            Because it is a policy-gradient method, SubPO inherits everything that makes deep RL scale: neural policies, continuous state and action spaces, and long horizons. We run two variants &mdash; <em>SubPO-M</em> with a plain Markovian state representation, and <em>SubPO-NM</em> which additionally tracks the history. A pleasant empirical surprise is that SubPO-M usually matches SubPO-NM while being more sample efficient: greedily maximising marginal gains recovers most of the benefit of history-dependence without paying for it in representation.
+          </p>
+
+          <h2>When is SubPO provably good?</h2>
+
+          <p>
+            Given Theorem 1, any guarantee has to be conditional. We give two, and they are quite different in character.
+          </p>
+
+          <h3>1. &epsilon;-Bandit SMDPs: the optimal \(1 - 1/e\)</h3>
+
+          <p>
+            An <em>&epsilon;-Bandit SMDP</em> is a "nearly deterministic" MDP in which each state has a unique action that reaches it with probability \(1 - \epsilon\), and otherwise sends you to a uniformly random state. At \(\epsilon = 0\) this is exactly the bandit setting, so it generalises submodular bandits while still being genuinely sequential.
+          </p>
+
+          <blockquote>
+            <p>
+              <strong>Theorem 3 (SubRL).</strong> For a horizon-dependent policy \(\pi_h(a)\) in an \(\epsilon\)-Bandit SMDP with monotone submodular \(F\), the objective \(J(\pi)\) is monotone DR-submodular.
+            </p>
+          </blockquote>
+
+          <p>
+            The proof reparameterises to handle the simplex constraints, relaxes them onto a down-closed convex polytope, and then shows the Hessian of \(J(\pi)\) has only non-positive entries &mdash; an equivalent characterisation of twice-differentiable DR-submodularity. This is the structural payoff: the <em>policy optimisation landscape itself</em> becomes DR-submodular, even though the objective is non-convex. A Frank-Wolfe variant for DR-submodular maximisation under down-closed constraints (Bian et al., 2017) then achieves a \(1 - 1/e\) approximation with a sublinear convergence rate &mdash; which is information-theoretically optimal, so it cannot be improved.
+          </p>
+
+          <h3>2. General MDPs: bounded curvature</h3>
+
+          <p>
+            The second guarantee buys generality by assuming the objective is not maximally non-additive. The relevant quantity is the <em>total curvature</em> (Conforti &amp; Cornu&eacute;jols, 1984), which measures how far marginal gains can decay:
+          </p>
+
+          <p class="math-display">
+            $$c = 1 - \min_{A,\, j \notin A} \frac{\Delta(j \mid A)}{F(j)} \;\in\; [0, 1]$$
+          </p>
+
+          <p>
+            At \(c = 0\) the marginal gain is independent of \(A\) and \(F\) is modular &mdash; classic RL. At \(c \to 1\) a single prior visit can destroy an element's entire value.
+          </p>
+
+          <blockquote>
+            <p>
+              <strong>Proposition 3 (SubRL).</strong> In a tabular SMDP with monotone submodular \(F\) of bounded curvature \(c \in (0,1)\), the policy \(\pi\) obtained via SubPO satisfies \(J(\pi) \ge (1-c)\, J(\pi^\star)\), where \(\pi^\star\) is an optimal <em>non-Markovian</em> policy.
+            </p>
+          </blockquote>
+
+          <p>
+            Two things make this stronger than it first looks. The comparator is the optimal non-Markovian policy &mdash; the best any history-dependent agent could do &mdash; and yet SubPO's Markovian policy stays within \(1-c\) of it. And the bound degrades <em>gracefully</em>: the closer your reward is to additive, the closer you are to optimal, which is exactly the right behaviour for a method that is meant to subsume classic RL.
+          </p>
+
+          <h3>Does it work?</h3>
+
+          <p>
+            We evaluate SubPO on informative path planning, item collection, Bayesian D-optimal experiment design, building exploration, car racing, and Mujoco-Ant &mdash; spanning discrete and continuous state-action spaces. The car racing task is the most striking: a 6-dimensional state with throttle and steering control, where the objective is the area swept by a camera patch along the trajectory, \(F(\tau) = \big|\bigcup_{s \in \tau} D_s\big|\), over a horizon of 700 steps. Maximising <em>coverage of the track</em> is enough to make the car learn to drive it; no lap-time reward, no hand-designed progress shaping. SubPO also drives applications in biodiversity monitoring on real ecological data.
+          </p>
+
+          <h2>Beyond diminishing returns: Global RL</h2>
+
+          <p>
+            Submodularity captures <em>negative</em> interactions between states. But interactions can also be positive. Observations can be synergistic &mdash; two measurements that are only informative together, waypoints that only pay off as a pair, risk-averse objectives where the variance of a trajectory matters. Submodularity has the wrong sign for these.
+          </p>
+
+          <p>
+            <strong>Global RL</strong>, joint work with Riccardo De Santi, takes the general step: define the reward <em>globally over trajectories</em> rather than locally over states, and classify problems by the kind of interaction the global reward encodes.
           </p>
 
           <ul>
-            <li><strong>Sensor placement:</strong> Maximizing information coverage while placing sensors</li>
-            <li><strong>Experiment design:</strong> Selecting informative experiments for scientific discovery</li>
-            <li><strong>Informative path planning:</strong> Routing robots to maximize area coverage or data collection</li>
-            <li><strong>Feature selection:</strong> Choosing diverse features for machine learning models</li>
+            <li><strong>Submodular</strong> \(F\) &mdash; negative interactions (exploration, coverage, experiment design)</li>
+            <li><strong>Supermodular</strong> \(F\) &mdash; positive, synergistic interactions</li>
+            <li><strong>BP (su<em>B</em>modular&ndash;su<em>P</em>ermodular)</strong> \(F = Q + G\) &mdash; mixed interactions; since any set function decomposes into a submodular plus a supermodular part, this class is essentially universal</li>
           </ul>
 
-          <h2>The Challenge: Sequential Decisions</h2>
+          <h3>Submodular semi-gradients: reducing GRL to classic RL</h3>
 
           <p>
-            Traditional submodular optimization assumes you make all decisions at once. But many real problems are <em>sequential</em>: you take an action, observe an outcome, then decide what to do next. This creates a fundamental tension.
+            The algorithmic idea is borrowed from convex optimisation. Just as a convex function has subgradients, a set function has a subdifferential \(\partial F(X)\), and for submodular \(F\) its extreme points can be characterised efficiently via a permutation of the ground set. From a subgradient we construct a <em>tight modular lower bound</em> \(m_X\) satisfying \(m_X(X) = F(X)\) and \(m_X(Y) \le F(Y)\) for all \(Y \subseteq V\).
           </p>
 
           <p>
-            Consider a robot exploring an environment. At each step, it must decide where to move based on what it has observed so far. The total information gained is a submodular function of all visited locations, but the robot must commit to each location sequentially without knowing what it will find.
-          </p>
-
-          <pre><code># The key insight: actions have two effects
-def take_action(state, action):
-    # 1. Immediate effect on the environment
-    next_state = transition(state, action)
-
-    # 2. Contribution to the accumulated set
-    #    (affects future marginal values)
-    visited_locations.add(action)
-
-    # The submodular reward depends on ALL
-    # visited locations, not just the current one
-    return next_state</code></pre>
-
-          <h2>Why Standard RL Fails</h2>
-
-          <p>
-            Standard RL algorithms assume rewards decompose additively: the total return is the sum of individual rewards. This enables powerful techniques like dynamic programming and temporal difference learning.
+            And a modular lower bound of a global reward is nothing other than an <em>additive reward</em>. So we can minorise-maximise: approximate \(F\) about the current trajectory with an additive reward, solve the resulting classic RL problem with any off-the-shelf solver, and repeat from the improved trajectory. This yields two algorithms &mdash; <strong>GTO</strong> (Global Trajectory Optimization) for deterministic GMDPs, which refines a trajectory, and <strong>GPO</strong> (Global Policy Optimization) for stochastic GMDPs, which works in policy space with lower bounds in expectation. For BP rewards, the lower bounds for the submodular and supermodular parts simply add.
           </p>
 
           <p>
-            But with submodular objectives, the reward at time t depends on all previous actions, breaking the Markov assumption. The value of visiting a location depends not just on the current state, but on the entire history of visited locations.
+            The engineering consequence is a clean reduction: <em>any</em> GRL problem becomes a sequence of ordinary RL problems. You keep your existing solver and change the reward you feed it.
           </p>
 
-          <h3>Key Technical Challenges</h3>
+          <h3>Guarantees, and a matching hardness result</h3>
+
+          <p>
+            GRL uses curvature too, but now in two flavours &mdash; submodular curvature \(k_F\) and supermodular curvature \(k^F\) &mdash; and the guarantees are stated in terms of the <em>non-additive suboptimality gap</em>
+          </p>
+
+          <p class="math-display">
+            $$R(\pi) := J^\star - \mathop{\mathbb{E}}_{\tau \sim p_\pi}\big[F(\tau)\big], \qquad J^\star := \max_{\pi \in \Pi_{\mathrm{NM}}} \mathop{\mathbb{E}}_{\tau \sim p_\pi}\big[F(\tau)\big]$$
+          </p>
+
+          <p>
+            again measured against the best non-Markovian policy. After a single iteration of GPO, \(R(\pi_1) \le k_F J^\star\) for monotone submodular rewards, with correspondingly weaker bounds for supermodular and BP rewards.
+          </p>
+
+          <p>
+            Read that as: <em>how well a Global MDP can be approximated by a single MDP with local rewards is governed by how non-additive its reward is.</em> Submodular rewards enjoy the best ratio; high supermodular curvature hurts substantially. Since GPO optimises a <em>sequence</em> of lower bounds rather than one, practice is typically better than the first-iterate bound.
+          </p>
+
+          <p>
+            And that asymmetry is not an artifact of our analysis:
+          </p>
+
+          <blockquote>
+            <p>
+              <strong>Theorem 7.2 (GRL).</strong> For all \(0 \le \beta \le 1\), there exists an instance of a BP global reward \(F = Q + G\) with \(k^G = \beta\) such that no polynomial-time algorithm can achieve an approximation factor better than \(1 - k^G + \epsilon\) for all \(\epsilon &gt; 0\), unless \(\mathrm{P} = \mathrm{NP}\).
+            </p>
+          </blockquote>
+
+          <p>
+            Supermodular curvature sets a fundamental lower bound on approximability. The degradation we see for synergistic rewards is a property of the problem, not of the algorithm.
+          </p>
+
+          <h2>Takeaways</h2>
 
           <ul>
-            <li><strong>Non-Markovian rewards:</strong> The reward depends on the full trajectory, not just the current state-action pair</li>
-            <li><strong>Computational hardness:</strong> Even with known dynamics, the problem is NP-Hard to solve optimally</li>
-            <li><strong>Exploration-exploitation:</strong> How do you explore efficiently when rewards are non-additive?</li>
+            <li><strong>Additivity is a modelling choice, not a law.</strong> Coverage, information gain, diversity and synergy are all non-additive, and flattening them into per-state rewards produces agents that re-collect what they already have.</li>
+            <li><strong>The general problem is genuinely hard.</strong> SubRL is inapproximable beyond logarithmic factors even with deterministic dynamics. Claims of a sequential \(1 - 1/e\) should be read carefully &mdash; it holds in restricted settings, not in general.</li>
+            <li><strong>Curvature is the right dial.</strong> Both papers tie approximation quality to how far the reward is from additive, so classic RL is recovered smoothly at zero curvature rather than being a separate regime.</li>
+            <li><strong>The algorithms are small changes.</strong> SubPO swaps rewards for marginal gains in a policy gradient; GTO/GPO repeatedly replace a global reward with a tight additive lower bound. Both reuse standard RL machinery.</li>
           </ul>
 
-          <h2>Our Approach: Approximate Optimality</h2>
-
           <p>
-            Since optimal solutions are computationally intractable, we focus on algorithms with <em>approximation guarantees</em>. The key insight is to leverage the structure of submodular functions to design greedy-like algorithms that provably achieve a constant fraction of the optimal value.
-          </p>
-
-          <p>
-            The classical result for submodular maximization shows that the greedy algorithm achieves a (1-1/e) approximation. Our work extends this to the sequential setting, developing algorithms that maintain similar guarantees while handling:
-          </p>
-
-          <ul>
-            <li>Unknown transition dynamics (learning from interaction)</li>
-            <li>Continuous state and action spaces</li>
-            <li>Safety constraints on the exploration process</li>
-          </ul>
-
-          <h2>Looking Forward</h2>
-
-          <p>
-            Submodular RL opens up new possibilities for sequential decision-making with complex objectives. Beyond the applications I've mentioned, it connects to broader questions about how to design AI systems that can reason about diminishing returns, diversity, and coverage.
-          </p>
-
-          <p>
-            In future posts, I'll dive deeper into the technical details of our algorithms and discuss connections to related problems like safe exploration and multi-agent coordination.
+            There is plenty left open: sample complexity under non-additive rewards, exploiting linearity or smoothness in the objective to sharpen the bandit-style results, safety constraints on the exploration process, and good state representations for genuinely history-dependent policies. I expect to write about some of these here.
           </p>
 
           <hr style="margin: 3rem 0; border: none; border-top: 1px solid var(--color-border);">
 
-          <p><em>For the full technical details, check out our <a href="https://arxiv.org/pdf/2307.13372.pdf">paper on arXiv</a>.</em></p>
+          <h3>References</h3>
+
+          <ul>
+            <li>
+              Manish Prajapat, Mojm&iacute;r Mutn&yacute;, Melanie N. Zeilinger, Andreas Krause.
+              <a href="https://arxiv.org/abs/2307.13372">Submodular Reinforcement Learning</a>.
+              ICLR 2024 (Spotlight).
+            </li>
+            <li>
+              Riccardo De Santi*, Manish Prajapat*, Andreas Krause.
+              <a href="https://arxiv.org/abs/2407.09905">Global Reinforcement Learning: Beyond Linear and Convex Rewards via Submodular Semi-gradient Methods</a>.
+              ICML 2024. *Equal contribution.
+            </li>
+          </ul>
         </div>
 
         <!-- Post Navigation -->
@@ -216,7 +388,7 @@ def take_action(state, action):
   <footer class="footer">
     <div class="container">
       <div class="footer-content">
-        <p class="footer-text">&copy; Manish Prajapat &middot; 2026</p>
+        <p class="footer-text">&copy; Manish Prajapat &middot; <span class="footer-year">2026</span></p>
         <p class="footer-tagline">Built with curiosity and caffeine</p>
       </div>
     </div>

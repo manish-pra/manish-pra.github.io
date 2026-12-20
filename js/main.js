@@ -19,7 +19,7 @@
   const pubCards = document.querySelectorAll('.pub-card');
   const modalOverlay = document.querySelector('.modal-overlay');
   const modalContent = document.querySelector('.modal-content pre');
-  const modalClose = document.querySelector('.modal-close');
+  const modalCloseButtons = document.querySelectorAll('.modal-close');
   const copyBibtexBtn = document.querySelector('.copy-bibtex');
   const fadeElements = document.querySelectorAll('.fade-in');
 
@@ -269,6 +269,36 @@
   pages={1267--1294},
   year={2020},
   publisher={Wiley}
+}`,
+    'projected-distillation': `@inproceedings{deshmukh2027projected,
+  title={Projected Distillation: On Learning to Solve Hard Problems from Close, Correct Targets},
+  author={Deshmukh, Shripad V. and Bock, Christian and Ruan, Kangrui and Awasthi, Abhijeet and Lingam, Vijay and Houthooft, Rein and Prajapat, Manish},
+  booktitle={International Conference on Learning Representations (ICLR)},
+  year={2027}
+}`,
+    'reward-aligned-distillation': `@inproceedings{chen2027reward,
+  title={Reward-Aligned Distillation},
+  author={Chen, Yilan and Su, Zian and Prajapat, Manish and Wang, Dingmin and Houthooft, Rein and Song, Rui and Lingam, Vijay},
+  booktitle={International Conference on Learning Representations (ICLR)},
+  year={2027}
+}`,
+    'ante': `@article{ge2026ante,
+  title={ANTE: Anticipate, Then Execute -- Learning Internal World Models for Coding Agents from Verified Beliefs},
+  author={Ge, Yi and Ruan, Kangrui and Chen, Jifan and Prajapat, Manish and Bock, Christian and Wang, Xiaoyang and Houthooft, Rein and Sengupta, Aritra and Kumar, Varun},
+  journal={arXiv preprint arXiv:2610.15368},
+  year={2026}
+}`,
+    'sampling-safe-rl': `@inproceedings{vignola2026sampling,
+  title={Sampling-Based Safe Reinforcement Learning},
+  author={Vignola, Luca and Lee, Bruce D. and Prajapat, Manish and Wendl, Manuel and Zeilinger, Melanie and Krause, Andreas and As, Yarden},
+  booktitle={Advances in Neural Information Processing Systems (NeurIPS)},
+  year={2026}
+}`,
+    'sonogym': `@inproceedings{ao2025sonogym,
+  title={SonoGym: High Performance Simulation for Challenging Surgical Tasks with Robotic Ultrasound},
+  author={Ao, Yunke and Moghani, Masoud and Mittal, Mayank and Prajapat, Manish and Wu, Luohong and Giraud, Frederic and Carrillo, Fabio and Krause, Andreas and F{\\"u}rnstahl, Philipp},
+  booktitle={Advances in Neural Information Processing Systems (NeurIPS)},
+  year={2025}
 }`
   };
 
@@ -305,9 +335,9 @@
   // Expose openModal to global scope for onclick handlers
   window.openBibtexModal = openModal;
 
-  if (modalClose) {
-    modalClose.addEventListener('click', closeModal);
-  }
+  modalCloseButtons.forEach(btn => {
+    btn.addEventListener('click', closeModal);
+  });
 
   if (modalOverlay) {
     modalOverlay.addEventListener('click', (e) => {
@@ -327,10 +357,12 @@
   function initScrollAnimations() {
     if (!fadeElements.length) return;
 
+    // threshold 0 (not 0.1) so elements taller than the viewport,
+    // e.g. a long blog post body, still trigger
     const observerOptions = {
       root: null,
       rootMargin: '0px 0px -50px 0px',
-      threshold: 0.1
+      threshold: 0
     };
 
     const observer = new IntersectionObserver((entries) => {
@@ -400,5 +432,13 @@
       }
     }
   });
+
+  // ============================================
+  // Footer Year
+  // ============================================
+  const footerYear = document.querySelector('.footer-year');
+  if (footerYear) {
+    footerYear.textContent = new Date().getFullYear();
+  }
 
 })();
