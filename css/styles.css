@@ -1047,9 +1047,20 @@ button:focus-visible {
 .blog-post-content .math-display {
   margin: var(--spacing-md) 0;
   padding: var(--spacing-sm) 0;
-  overflow-x: auto;
-  overflow-y: hidden;
   text-align: center;
+}
+
+/* fitMath() shrinks the font-size until each equation fits, so it should never
+   wrap - nowrap keeps it on one line if the script has not run yet */
+.blog-post-content .math-display .katex-display > .katex {
+  white-space: nowrap;
+}
+
+/* last resort on very narrow screens: scroll the one equation that still does
+   not fit at the minimum readable size, instead of clipping it */
+.blog-post-content .math-display.math-scroll {
+  overflow-x: auto;
+  text-align: left;
 }
 
 .blog-post-content .katex {
@@ -1164,11 +1175,6 @@ button:focus-visible {
 
   .blog-post-title {
     font-size: 1.8rem;
-  }
-
-  /* shrink display equations so most fit without scrolling */
-  .blog-post-content .math-display .katex {
-    font-size: 0.85em;
   }
 
   .pub-filters {

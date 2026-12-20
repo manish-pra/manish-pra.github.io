@@ -8,7 +8,7 @@
 
   <!-- Open Graph -->
   <meta property="og:type" content="article">
-  <meta property="og:url" content="https://manish-pra.github.io/blog/sample-post.html">
+  <meta property="og:url" content="https://manish-pra.github.io/writing/submodular-rl.html">
   <meta property="og:title" content="Understanding Submodular Reinforcement Learning">
   <meta property="og:description" content="An introduction to submodular RL - why non-additive rewards matter for real-world applications.">
 
@@ -36,6 +36,66 @@
           { left: '\\(', right: '\\)', display: false }
         ],
         throwOnError: false
+      });
+
+      // Keep each display equation on a single line: if it is wider than the
+      // column, shrink its font-size until it fits. Font-size (rather than a
+      // CSS transform) means the equation genuinely re-lays-out at the smaller
+      // size, so nothing is clipped and no leftover transform box is left over.
+      var BASE_EM = 1.05;   // matches .blog-post-content .katex in styles.css
+      var MIN_EM = 0.52;    // floor: below this it stops being readable
+
+      function naturalWidth(html) {
+        // .katex-html is a full-width block, so its box width is always the
+        // column width. Measure the top-level .base segments instead - together
+        // they are exactly the formula's laid-out extent.
+        var total = 0;
+        html.querySelectorAll(':scope > .base').forEach(function (seg) {
+          total += seg.getBoundingClientRect().width;
+        });
+        return total;
+      }
+
+      function fitMath() {
+        document.querySelectorAll('.math-display').forEach(function (box) {
+          var eq = box.querySelector('.katex-display');
+          if (!eq) return;
+          var html = eq.querySelector('.katex-html');
+          if (!html) return;
+
+          eq.style.fontSize = BASE_EM + 'em';
+          box.classList.remove('math-scroll');
+
+          var have = box.clientWidth;
+          var need = naturalWidth(html);
+          if (need <= have) return;
+
+          // first guess from the ratio, then nudge down until it really fits
+          var em = Math.max(MIN_EM, BASE_EM * (have / need));
+          eq.style.fontSize = em + 'em';
+          while (em > MIN_EM && naturalWidth(html) > have) {
+            em = Math.max(MIN_EM, em - 0.02);
+            eq.style.fontSize = em + 'em';
+          }
+
+          // On a very narrow screen the longest equation can still not fit at the
+          // readability floor. Let that one scroll inside its own box rather than
+          // shrinking past legibility or pushing the whole page sideways.
+          if (naturalWidth(html) > have) {
+            box.classList.add('math-scroll');
+          }
+        });
+      }
+
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(fitMath);
+      } else {
+        fitMath();
+      }
+      var t;
+      window.addEventListener('resize', function () {
+        clearTimeout(t);
+        t = setTimeout(fitMath, 150);
       });
     });
   </script>
@@ -198,10 +258,7 @@
           </p>
 
           <p class="math-display">
-            $$\begin{aligned}
-              \nabla_\theta J(\pi_\theta) = \mathop{\mathbb{E}}_{\tau \sim f(\tau;\, \pi_\theta)} \Bigg[ \sum_{i=0}^{H-1} \nabla_\theta \log \pi_\theta(a_i \mid s_i) \\[-0.3em]
-              \times \bigg( \sum_{j=i}^{H-1} F(s_{j+1} \mid \tau_{0:j}) - b(\tau_{0:i}) \bigg) \Bigg]
-            \end{aligned}$$
+            $$\nabla_\theta J(\pi_\theta) = \mathop{\mathbb{E}}_{\tau \sim f(\tau;\, \pi_\theta)} \left[ \sum_{i=0}^{H-1} \nabla_\theta \log \pi_\theta(a_i \mid s_i) \left( \sum_{j=i}^{H-1} F(s_{j+1} \mid \tau_{0:j}) - b(\tau_{0:i}) \right) \right]$$
           </p>
 
           <p>
