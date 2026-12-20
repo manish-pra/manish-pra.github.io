@@ -1088,6 +1088,32 @@ button:focus-visible {
   text-underline-offset: 2px;
 }
 
+/* Embedded video (16:9, scales with the column) */
+.blog-post-content .video-embed {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  margin: var(--spacing-md) 0 var(--spacing-sm);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--color-border);
+}
+
+.blog-post-content .video-embed iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.blog-post-content .video-caption {
+  margin-top: 0;
+  font-size: 0.9rem;
+  color: var(--color-text-muted);
+  text-align: center;
+}
+
 .blog-post-nav {
   max-width: 750px;
   margin: var(--spacing-lg) auto 0;

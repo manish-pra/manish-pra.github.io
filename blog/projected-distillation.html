@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="How projected distillation teaches small models to solve problems they always get wrong, by minimally editing their own failed attempts into correct targets.">
+  <meta name="author" content="Manish Prajapat">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://manish-pra.github.io/blog/projected-distillation.html">
+  <meta property="og:title" content="Projected Distillation: Learning From Close, Correct Targets">
+  <meta property="og:description" content="Why minimal, online corrections beat both on-policy RL and gold-solution SFT on hard problems.">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:site" content="@Manish8Prajapat">
+
+  <!-- Favicon -->
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%232f5a8f'/><text x='50' y='50' font-size='56' font-family='Georgia,serif' font-weight='700' fill='%23fff' text-anchor='middle' dominant-baseline='central'>MP</text></svg>">
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:wght@600;700&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+
+  <!-- KaTeX (math rendering) -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" integrity="sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+" crossorigin="anonymous">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" integrity="sha384-43gviWU0YVjaDtb/GhzOouOXtZMP/7XUzwPTstBeZFe/+rCMvRwr4yROQP43s0Xk" crossorigin="anonymous"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', function () {
+      renderMathInElement(document.body, {
+        delimiters: [
+          { left: '$$', right: '$$', display: true },
+          { left: '\\(', right: '\\)', display: false }
+        ],
+        throwOnError: false
+      });
+
+      // Keep each display equation on a single line: if it is wider than the
+      // column, shrink its font-size until it fits. Font-size (rather than a
+      // CSS transform) means the equation genuinely re-lays-out at the smaller
+      // size, so nothing is clipped and no leftover transform box is left over.
+      var BASE_EM = 1.05;   // matches .blog-post-content .katex in styles.css
+      var MIN_EM = 0.52;    // floor: below this it stops being readable
+
+      function naturalWidth(html) {
+        // .katex-html is a full-width block, so its box width is always the
+        // column width. Measure the top-level .base segments instead - together
+        // they are exactly the formula's laid-out extent.
+        var total = 0;
+        html.querySelectorAll(':scope > .base').forEach(function (seg) {
+          total += seg.getBoundingClientRect().width;
+        });
+        return total;
+      }
+
+      function fitMath() {
+        document.querySelectorAll('.math-display').forEach(function (box) {
+          var eq = box.querySelector('.katex-display');
+          if (!eq) return;
+          var html = eq.querySelector('.katex-html');
+          if (!html) return;
+
+          eq.style.fontSize = BASE_EM + 'em';
+          box.classList.remove('math-scroll');
+
+          var have = box.clientWidth;
+          var need = naturalWidth(html);
+          if (need <= have) return;
+
+          // first guess from the ratio, then nudge down until it really fits
+          var em = Math.max(MIN_EM, BASE_EM * (have / need));
+          eq.style.fontSize = em + 'em';
+          while (em > MIN_EM && naturalWidth(html) > have) {
+            em = Math.max(MIN_EM, em - 0.02);
+            eq.style.fontSize = em + 'em';
+          }
+
+          // On a very narrow screen the longest equation can still not fit at the
+          // readability floor. Let that one scroll inside its own box rather than
+          // shrinking past legibility or pushing the whole page sideways.
+          if (naturalWidth(html) > have) {
+            box.classList.add('math-scroll');
+          }
+        });
+      }
+
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(fitMath);
+      } else {
+        fitMath();
+      }
+      var t;
+      window.addEventListener('resize', function () {
+        clearTimeout(t);
+        t = setTimeout(fitMath, 150);
+      });
+    });
+  </script>
+
+  <!-- Stylesheet -->
+  <link rel="stylesheet" href="../css/styles.css">
+
+  <title>Projected Distillation: Learning From Close, Correct Targets - Manish Prajapat</title>
+</head>
+<body>
+  <!-- Skip Link -->
+  <a href="#main" class="skip-link sr-only">Skip to main content</a>
+
+  <!-- Navigation -->
+  <nav class="nav" role="navigation" aria-label="Main navigation">
+    <div class="nav-container">
+      <a href="../index.html" class="nav-logo" aria-label="Home">Manish Prajapat</a>
+
+      <ul class="nav-links">
+        <li><a href="../index.html#about" class="nav-link">About</a></li>
+        <li><a href="../index.html#news" class="nav-link">News</a></li>
+        <li><a href="../index.html#publications" class="nav-link">Publications</a></li>
+        <li><a href="../index.html#blog" class="nav-link">Blog</a></li>
+        <li><a href="../index.html#contact" class="nav-link">Contact</a></li>
+        <li>
+          <button class="theme-toggle" aria-label="Toggle dark mode">
+            <span class="icon-moon" aria-hidden="true">
+              <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+              </svg>
+            </span>
+            <span class="icon-sun" aria-hidden="true">
+              <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="5"></circle>
+                <line x1="12" y1="1" x2="12" y2="3"></line>
+                <line x1="12" y1="21" x2="12" y2="23"></line>
+                <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+                <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+                <line x1="1" y1="12" x2="3" y2="12"></line>
+                <line x1="21" y1="12" x2="23" y2="12"></line>
+                <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+                <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+              </svg>
+            </span>
+          </button>
+        </li>
+      </ul>
+
+      <button class="nav-toggle" aria-label="Toggle navigation menu" aria-expanded="false">
+        <span></span>
+        <span></span>
+        <span></span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- Main Content -->
+  <main id="main">
+    <article class="blog-post">
+      <div class="container">
+        <!-- Post Header -->
+        <header class="blog-post-header fade-in">
+          <p class="blog-post-date">Dec 2026</p>
+          <h1 class="blog-post-title">Projected Distillation: Learning From Close, Correct Targets</h1>
+          <p class="blog-post-meta">11 min read</p>
+        </header>
+
+        <!-- Post Content -->
+        <div class="blog-post-content fade-in">
+
+          <p>
+            Suppose you want to teach an 8B model to solve problems it currently gets wrong <em>every single time</em>. Not rarely &mdash; never. Sample it sixteen times and all sixteen attempts fail. This is a more common situation than it sounds: it is exactly where a small, cheap, deployable model sits relative to the specialised tasks you actually want it to do.
+          </p>
+
+          <p>
+            Now notice that the standard post-training toolkit has a hole in precisely this spot.
+          </p>
+
+          <ul>
+            <li><strong>RL from verifiable rewards</strong> (GRPO, PPO) trains on the model's own rollouts. If every rollout is wrong, the reward is zero everywhere and <em>nothing is reinforced</em>. The gradient is not small, it is absent.</li>
+            <li><strong>On-policy distillation</strong> keeps the update on the student's rollouts and corrects them token by token against a teacher. But on a hard problem the rollout goes wrong early, so all later supervision is conditioned on a prefix that already contains the mistake. You spend your budget patching earlier errors instead of teaching the step at hand.</li>
+            <li><strong>SFT on a gold solution</strong> supplies correctness directly, but it is maximally off-policy. Fitting it specialises the model &mdash; and erodes everything else it knew.</li>
+          </ul>
+
+          <p>
+            So: on-policy methods have no signal, and the method with signal is off-policy enough to cause forgetting. The premise of <strong>projected distillation</strong> is that this is a false choice, because <em>on-policyness is a continuum rather than a binary</em>. Instead of either reinforcing the student's failures or replacing them wholesale, you minimally edit a failed attempt until it becomes correct, and use that as the target.
+          </p>
+
+          <p>
+            This post walks through the idea, why both <em>minimal</em> and <em>online</em> turn out to be load-bearing, and the regret analysis that explains why edit size is the quantity that matters.
+          </p>
+
+          <div class="video-embed">
+            <iframe src="https://www.youtube-nocookie.com/embed/DWepZTQkObk" title="Projected Distillation &ndash; talk video" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+          </div>
+          <p class="video-caption">A short talk covering the method and the main results.</p>
+
+          <h2>The projection</h2>
+
+          <p>
+            Fix a problem \(x\). A verifier \(R(x, y) \in \{0, 1\}\) &mdash; exact match, unit tests, whatever is cheap &mdash; defines the set of acceptable answers
+          </p>
+
+          <p class="math-display">
+            $$\mathcal{C}(x) = \{\, y : R(x, y) = 1 \,\}$$
+          </p>
+
+          <p>
+            The key observation is that \(\mathcal{C}(x)\) is usually <em>large</em>, and the student assigns wildly different likelihoods to the correct answers inside it. All of them are equally correct. They are not equally cheap to learn. Training toward a solution the student already considers plausible moves its output distribution less, and therefore disturbs unrelated capabilities less. So pick the most likely one:
+          </p>
+
+          <blockquote>
+            <p>
+              <strong>Definition 1 (Projection).</strong> For a student \(\pi_{\theta_S}\) and problem \(x\), the projection is the correct answer the student is most likely to produce: \(\mathrm{proj}(x) \in \arg\max_{y' \in \mathcal{C}(x)} \log \pi_{\theta_S}(y' \mid x)\).
+            </p>
+          </blockquote>
+
+          <p>
+            That is the right object, and it is intractable &mdash; you cannot search \(\mathcal{C}(x)\). The practical move is to approximate it using the student's own failed attempt as the starting point. A wrong attempt is, by construction, a sample from the student, so it is already likely under it. A correction that keeps most of its tokens keeps most of that likelihood, while the verifier guarantees the result lands in \(\mathcal{C}(x)\).
+          </p>
+
+          <p>
+            <strong>Minimal editing is therefore a tractable surrogate for Definition 1:</strong> the verifier supplies correctness, and the retained tokens supply proximity. A projector &mdash; any capable model, prompted with the problem and the attempt &mdash; is asked to make the smallest change that fixes the answer.
+          </p>
+
+          <p>
+            Here is what that looks like in practice, on a GSM8K problem where Eric pulls a quarter back out of the pond:
+          </p>
+
+          <pre><code># y-  wrong: keeps the quarter
+Dimes:    5 x 10 = 50
+Quarters: 3 x 25 = 75
+Nickels:  8 x  5 = 40
+Pennies: 60 x  1 = 60
+Total = 50+75+40+60 = 225
+#### 225
+
+# y+  fixed: one step inserted
+Dimes:    5 x 10 = 50
+Quarters: 3 x 25 = 75
+Nickels:  8 x  5 = 40
+Pennies: 60 x  1 = 60
+Total = 50+75+40+60 = 225
+Eric removes: 225-25 = 200
+#### 200
+</code></pre>
+
+          <p>
+            Two spans differ. Everything else is the student's own text, untouched. That is the whole point: the arithmetic the student got right stays exactly as the student wrote it.
+          </p>
+
+          <h2>Learning from the edit</h2>
+
+          <p>
+            Because only the correction <em>text</em> is needed &mdash; never the projector's logits &mdash; any black-box model can serve as the projector. That rules out token-distribution matching and points toward a preference objective over the pair \((y^-, y^+)\).
+          </p>
+
+          <p>
+            But a naive contrast over the full response would be mostly wasted. The two sequences agree almost everywhere, so most of the gradient would land on text that was already correct, pushing the student to prefer its own tokens over its own tokens. So localise the contrast to the spans the edit actually changed. A token diff marks a mistake span \(E^-\) and a fix span \(E^+\); for \(y^- = \texttt{ABCD}\) and \(y^+ = \texttt{AXCZ}\), we get \(E^- = \{\texttt{B}, \texttt{D}\}\) and \(E^+ = \{\texttt{X}, \texttt{Z}\}\).
+          </p>
+
+          <p>
+            Write \(r_\theta(y_t) = \log \frac{\pi_{\theta_S}(y_t \mid x,\, y_{&lt;t})}{\pi_{\mathrm{ref} }(y_t \mid x,\, y_{&lt;t})}\) for the per-token log-ratio against the frozen initialisation \(\pi_{\mathrm{ref} }\). Then DPO applied to the edited spans alone is
+          </p>
+
+          <p class="math-display">
+            $$\mathcal{L}_{\text{Diff-Local-DPO} } = -\, \mathbb{E}_x \log \sigma \left( \beta \left( \sum_{t \in E^+} r_\theta(y^+_t) \;-\; \sum_{t \in E^-} r_\theta(y^-_t) \right) \right)$$
+          </p>
+
+          <p>
+            Only the changed tokens enter the sum. Everything the student already had right contributes nothing to the gradient.
+          </p>
+
+          <p>
+            A contrast only constrains how likely \(y^+\) is <em>relative to</em> \(y^-\), which over a handful of tokens is a weak statement. So add a supervised term on the responses the student got right on its own, writing \(y^c\) for those:
+          </p>
+
+          <p class="math-display">
+            $$\mathcal{L}_{\text{Projected-Distillation} } = \mathcal{L}_{\text{Diff-Local-DPO} } + \mathcal{L}_{\mathrm{SFT} }, \qquad \mathcal{L}_{\mathrm{SFT} } = -\, \mathbb{E}_x \sum_t \log \pi_{\theta_S}(y^c_t \mid x, y^c_{&lt;t})$$
+          </p>
+
+          <p>
+            Wrong responses supply the contrast; correct ones supply the supervision. One round is then: sample \(k\) attempts, split them into wrong \(y^-\) and correct \(y^c\), project each wrong one into \(y^+\), diff, update &mdash; and repeat, re-projecting against the student that now exists.
+          </p>
+
+          <p>
+            The ablation over six objectives is worth reporting, because it shows the two terms are genuinely complementary rather than redundant. Relative specialisation, as a fraction of the adopted recipe:
+          </p>
+
+          <ul>
+            <li><strong>RFT</strong> (student's own correct answers only, ignoring the projection) &mdash; <strong>0.16</strong>. The hard set is mined at pass@\(k\)=0, so there is almost nothing to train on. The projection is not optional.</li>
+            <li><strong>Diff-local contrast alone</strong> &mdash; 0.73, versus <strong>full-sequence DPO alone</strong> at 0.78.</li>
+            <li><strong>Add self-SFT</strong> and the ordering <em>reverses</em>: full-sequence 0.92, diff-local <strong>1.00</strong>.</li>
+          </ul>
+
+          <p>
+            That reversal is the interesting part. Localising the contrast only pays off once something else is raising the likelihood of correct text outright &mdash; which is exactly what the SFT term does. Plain SFT on the projection reaches 0.81 on average but with three to sixteen times the seed variance of any contrastive arm.
+          </p>
+
+          <h2>Why "minimal" is doing real work</h2>
+
+          <p>
+            It would be easy to treat minimality as an implementation detail. The cleanest experiment in the paper holds correctness fixed and varies <em>only</em> how much of the attempt gets rewritten: a minimal edit, two progressively larger rewrites, and gold (which discards the attempt entirely). Same base model, same hyperparameters, same rejected side. Only \(y^+\) changes.
+          </p>
+
+          <p>
+            Distance is measured by the likelihood shift the target demands, \(\Lambda = \log \pi_\theta(y^+ \mid x) - \log \pi_\theta(y^- \mid x)\).
+          </p>
+
+          <blockquote>
+            <p>
+              Across the three matched rewrites, relative specialisation falls to <strong>0.54</strong> and then <strong>0.45</strong> of the minimal-edit arm, and retention drops from <strong>0.916 to 0.807</strong>, as \(\Lambda\) moves from \(-86\) to \(-433\). The arms are equally correct. What the larger rewrites cost is distance from the student.
+            </p>
+          </blockquote>
+
+          <p>
+            Gold is the instructive outlier. Its edit is 926 tokens &mdash; between the two rewrites &mdash; yet it specialises better than either (0.87 of minimal) while returning the <em>worst</em> retention of any arm, <strong>0.744</strong>. Token count understates its distance: gold keeps none of the attempt and counts small only because reference solutions are short. Its likelihood shift tells the real story at \(\Lambda = +3969\), the one arm the student finds <em>more</em> likely than its own attempt, opposite in sign to every rewrite, and dominated by the length difference rather than sitting on the rewrites' scale.
+          </p>
+
+          <p>
+            So the honest reading is narrower than "edit size predicts everything": edit size governs the trade-off <em>among matched rewrites</em>, and gold has to be read on a different axis. That 0.916 &rarr; 0.744 retention gap between minimal corrections and student-agnostic gold is the headline cost of going off-policy.
+          </p>
+
+          <h3>And why "online" is too</h3>
+
+          <p>
+            The other load-bearing word is <em>online</em>. Corrections are recomputed every round against the current student. The alternative &mdash; mine a pool once against the base checkpoint and reuse it, which is the regime of mined-once correction methods &mdash; fails in a specific and somewhat alarming way:
+          </p>
+
+          <ul>
+            <li><strong>Online refresh:</strong> specialisation climbs steadily to 0.37 pass@1, and retention holds <em>at base</em> for the whole run.</li>
+            <li><strong>Static pool:</strong> specialisation rises over the first few updates, then flattens near 0.20. Retention briefly goes <em>above</em> base, falls to 0.76 by step 50, and keeps sliding to <strong>0.60</strong>.</li>
+          </ul>
+
+          <p>
+            Note the shape of that failure: the static pool looks fine, even good, for the first 25 steps. The collapse arrives only after the pool has been reused several times. A frozen pool cannot follow the student to the failures it develops <em>later</em>, so repeated passes overfit a fixed target set while generalisation quietly degrades. If you evaluated early you would conclude the static pool was working.
+          </p>
+
+          <h2>Measuring the trade-off honestly</h2>
+
+          <p>
+            Specialisation and retention can each be bought with the other, so neither ranks methods on its own. The headline metric is the <strong>area under the specialisation&ndash;retention Pareto frontier</strong> (AUPF), anchored at a shared untrained base &mdash; low both for a method that never specialises and for one that specialises by surrendering retention.
+          </p>
+
+          <p>
+            Projected distillation attains the highest AUPF on <strong>8 of 9 cells</strong> against GRPO and OPD, and <strong>7 of 9</strong> against SPOT and SODA, across two students (Qwen3-8B, OLMo-2-7B) and five domains spanning math, code, science and tool use. On the continual-learning summaries it holds retention at base (\(\bar{y}_{\mathrm{norm} } = 1.000\) and \(0.995\), against SODA's \(0.776\)), and its backward-transfer values (\(0.009\) and \(-0.004\)) are the only ones not significantly negative. Forgetting &mdash; the drop from a run's retention peak to its final value &mdash; is 0.084 and 0.107, against 0.509 for SPOT and 0.355 for SODA.
+          </p>
+
+          <p>
+            Three cells go the other way, and they are worth stating plainly. On Qwen MATH, SPOT and SODA fit the hard-set answers more closely (SODA reaching 0.136 specialisation against 0.031) and trade retention for it (0.664 against 0.760). On Qwen SciKnowEval, SODA leads on both axes &mdash; in the one cell whose retention carries a standard error several times any other method's. On OLMo GSM8K, OPD reaches 0.496 specialisation against 0.236 at comparable retention, so token-level feedback evidently still works there.
+          </p>
+
+          <p>
+            The result I find most suggestive is transfer. Train Qwen3-8B on 501 MATH problems it fails all 16 times, then evaluate on 2,885 hard problems from OlympiadBench, Omni-MATH, AIME and DAPO-Math &mdash; benchmarks it never trained on:
+          </p>
+
+          <ul>
+            <li>Held-out hard MATH: pass@1 <strong>0.013 &rarr; 0.056</strong>, pass@16 <strong>0.150 &rarr; 0.354</strong> (best baseline: 0.031 / 0.291).</li>
+            <li>The four unseen benchmarks: pass@1 <strong>0.011 &rarr; 0.020</strong>, pass@16 <strong>0.114 &rarr; 0.154</strong>, where the best baseline gains 0.005 and SPOT and GRPO gain nothing.</li>
+          </ul>
+
+          <p>
+            Learning to repair your own reasoning on one benchmark's hard problems transfers to hard problems elsewhere. That is a different kind of claim from "we improved a number on a benchmark" &mdash; though the absolute values remain small, and these are single-seed, best-checkpoint numbers.
+          </p>
+
+          <h2>Why edit size shows up in the regret</h2>
+
+          <p>
+            The empirical story &mdash; smaller edits learn better &mdash; has a matching theoretical one. Model generation as a deterministic <em>patch MDP</em> with token budget \(H\): a state is the prompt plus the tokens so far, an action is a span of tokens appended to it, and every token carries a reward in \([0,1]\). Because the reward telescopes token by token, a rollout's shortfall can be accounted for one token at a time, and the regret \(J^\star - J(\pi)\) is \(H\) times the average per-token optimality gap under \(\pi\)'s own state occupancy.
+          </p>
+
+          <p>
+            The crux is <em>whose</em> occupancy. Ideally you would query the projector at every mistake as the student generates &mdash; an expert labelling states under the learner's own occupancy, which is exactly DAgger and gives regret linear in \(H\). That is infeasible here: it needs a projector call and a forward pass per mistake. Projected distillation instead corrects the rollout once, which minimises the gap under an occupancy that has <em>drifted</em> from the student's own. Edit size measures that drift.
+          </p>
+
+          <p>
+            With an assumption that earlier token edits have a smooth, bounded effect &mdash; the per-token optimality gap is \(\eta\)-Lipschitz in the insertion/deletion count:
+          </p>
+
+          <blockquote>
+            <p>
+              <strong>Theorem 1 (Best-iterate suboptimality).</strong> Let \(m\) be the mean edit size over \(M\) rounds. Then \(\min_{i \le M} \big(J^\star - J(\pi_i)\big) \le H \Delta_{\max}(\tilde{\varepsilon} + \tilde{\gamma}_M) + \eta\, m\, H\).
+            </p>
+          </blockquote>
+
+          <p>
+            The first term collects fitting error \(\tilde{\varepsilon}\) and optimisation error \(\tilde{\gamma}_M\). The second term is drift &mdash; and the thing to notice is that <strong>it does not shrink with \(M\)</strong>. More rounds will not fix it. The only lever is a smaller edit.
+          </p>
+
+          <p>
+            That gives the two regimes cleanly. A minimal edit means \(m = O(1)\), so drift is \(O(\eta H)\) and regret is <strong>linear</strong> in the horizon &mdash; DAgger's rate. A full rewrite means \(m = \Theta(H)\), drift \(O(\eta H^2)\), and regret <strong>quadratic</strong> &mdash; behaviour cloning's rate. The continuum between on-policy and off-policy is, in this model, literally the exponent on the horizon.
+          </p>
+
+          <p>
+            Worth being precise: the endpoints recover the <em>rates</em> of DAgger and behaviour cloning, not those algorithms themselves. And Assumption 1's uniform per-token sensitivity is a strong assumption &mdash; the paper flags it as needing further investigation.
+          </p>
+
+          <h2>Two questions you would reasonably ask</h2>
+
+          <p>
+            <strong>Can the student project for itself, given the answer?</strong> Partly. A frozen copy of the student's own base weights, handed the verified answer, lifts the GSM8K hard set from 0.000 to 0.219 at 0.924 retention &mdash; so a model told the answer can repair enough of its own reasoning to learn from. But the black-box projector reaches 0.560 on the same problems, and even student-agnostic gold reaches 0.489. Self-projection works; it does not substitute for a stronger projector.
+          </p>
+
+          <p>
+            <strong>Can the projector be improved without fine-tuning it?</strong> Yes, at test time. Ask a frozen Qwen3-32B to refine its own correction over a couple of rounds, keeping the valid correction most likely under the base student. The correction rate rises from 9.2% to 15.4% to 16.7%, so more of the hard set yields a training pair at all &mdash; while the edits simultaneously get <em>smaller</em>, 256 down to 130 tokens. Downstream, hard-set pass@1 goes 0.37 &rarr; 0.44 at 0.91&ndash;0.93 retention, most of it in the first round. The projector's parameters are never touched.
+          </p>
+
+          <h2>Takeaways</h2>
+
+          <ul>
+            <li><strong>On-policyness is a dial, not a switch.</strong> The useful question is not "on-policy or off-policy?" but "how far from the student may a correct target sit?" &mdash; and the answer is measurable, in likelihood shift and in retention.</li>
+            <li><strong>Correctness is necessary, proximity is what it costs.</strong> Four targets, all verified correct, span 0.916 to 0.744 retention purely by how much of the student's text they keep.</li>
+            <li><strong>Stale corrections fail late.</strong> A static pool looks fine for 25 steps and then decays to 0.60. Anything that mines corrections once should be evaluated over a full run.</li>
+            <li><strong>Theory and practice agree on the dial.</strong> Edit size appears as a drift term that no amount of additional training removes, interpolating between linear and quadratic regret in the horizon.</li>
+            <li><strong>It only needs text.</strong> No teacher logits, so any capable black-box model can project &mdash; and it can be improved at test time without fine-tuning.</li>
+          </ul>
+
+          <p>
+            Open threads: the projection is instantiated as a minimal token edit, but likelihood-based alternatives are the more faithful reading of Definition 1; the uniform per-token sensitivity assumption deserves scrutiny; and the whole recipe presumes a cheap verifier, which leaves out the domains that most need help. It is also single-turn &mdash; the student writes one response and the projector edits it &mdash; so multi-turn and agentic settings are open.
+          </p>
+
+          <hr style="margin: 3rem 0; border: none; border-top: 1px solid var(--color-border);">
+
+          <h3>References</h3>
+
+          <ul>
+            <li>
+              Shripad V. Deshmukh, Christian Bock, Kangrui Ruan, Abhijeet Awasthi, Vijay Lingam, Rein Houthooft, Manish Prajapat.
+              <a href="https://arxiv.org/abs/2610.27467">Projected Distillation: On Learning to Solve Hard Problems from Close, Correct Targets</a>.
+              ICLR 2027. Also at NeurIPS 2026 workshops (TTCL, FLLMPT).
+            </li>
+            <li>
+              Rishabh Agarwal et al.
+              <a href="https://arxiv.org/abs/2306.13649">On-Policy Distillation of Language Models (GKD)</a>. ICLR 2024.
+            </li>
+            <li>
+              Zhihong Shao et al.
+              <a href="https://arxiv.org/abs/2402.03300">DeepSeekMath: Pushing the Limits of Mathematical Reasoning (GRPO)</a>. 2024.
+            </li>
+            <li>
+              Rafael Rafailov et al.
+              <a href="https://arxiv.org/abs/2305.18290">Direct Preference Optimization</a>. NeurIPS 2023.
+            </li>
+            <li>
+              St&eacute;phane Ross, Geoffrey Gordon, Drew Bagnell.
+              <a href="https://arxiv.org/abs/1011.0686">A Reduction of Imitation Learning and Structured Prediction to No-Regret Online Learning (DAgger)</a>. AISTATS 2011.
+            </li>
+          </ul>
+        </div>
+
+        <!-- Post Navigation -->
+        <nav class="blog-post-nav fade-in">
+          <a href="../index.html#blog"><span aria-hidden="true">&larr;</span> Back to all posts</a>
+        </nav>
+      </div>
+    </article>
+  </main>
+
+  <!-- Footer -->
+  <footer class="footer">
+    <div class="container">
+      <div class="footer-content">
+        <p class="footer-text">&copy; Manish Prajapat &middot; <span class="footer-year">2026</span></p>
+        <p class="footer-tagline">Built with curiosity and caffeine</p>
+      </div>
+    </div>
+  </footer>
+
+  <!-- JavaScript -->
+  <script src="../js/main.js"></script>
+</body>
+</html>
